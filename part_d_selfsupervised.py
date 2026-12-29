@@ -203,7 +203,11 @@ def main() -> None:
         scratch_best = -1.0
         for epoch in range(1, args.finetune_epochs + 1):
             run_epoch(train_loader, scratch_img, scratch_txt, scratch_clf, criterion, scratch_opt, device, True)
-            _, scratch_val_acc = run_epoch(val_loader, scratch_img, scratch_txt, scratch_clf, criterion, device, False)
+            _, scratch_val_acc = run_epoch(val_loader, scratch_img, scratch_txt, scratch_clf, criterion, scratch_opt, device, False)
+            # Logging only: restore the RNG state afterwards so training is unaffected
+            with torch.random.fork_rng():
+                scratch_stats = evaluate_loader(val_loader, scratch_img, scratch_txt, scratch_clf, criterion, device)
+            print(f"Scratch {epoch}/{args.finetune_epochs} val acc={scratch_val_acc:.4f} f1={scratch_stats['macro_f1']:.4f}")
             scratch_best = max(scratch_best, scratch_val_acc)
         best_scratch_val = scratch_best
         print(f"Scratch baseline best val acc={best_scratch_val:.4f}")

@@ -12,7 +12,7 @@ echo "=========================================="
 echo ""
 
 # Common settings
-MAX_SAMPLES=512
+MAX_SAMPLES=-1
 BATCH_SIZE=32
 SEED=42
 
@@ -43,6 +43,7 @@ python part_b_fusion_comparison.py \
   --batch-size $BATCH_SIZE \
   --seed $SEED \
   --compare-backbones \
+  --runs 3 \
   --output-dir part_b_runs/full_run \
   --save-best-model \
   --save-run-metrics
@@ -87,6 +88,7 @@ python part_d_selfsupervised.py \
   --seed $SEED \
   --output-dir part_d_runs/full_run \
   --save-metrics \
+  --compare-scratch \
   --save-checkpoint
 echo "✓ Part D complete"
 echo ""

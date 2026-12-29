@@ -327,6 +327,10 @@ def _train_one_config(args, cfg: PartCRunConfig, run_dir: Path, device: torch.de
         
         val_stats = evaluate(val_loader, img_model_sup, txt_model_sup, clf_sup, device)
         supervised_best_val_acc = max(supervised_best_val_acc, float(val_stats.get("acc", 0.0)))
+        print(
+            f"Supervised baseline ratio={cfg.labeled_ratio} epoch {epoch}/{args.epochs} | "
+            f"val_acc={float(val_stats.get('acc', 0.0)):.4f} | val_macro_f1={float(val_stats.get('macro_f1', 0.0)):.4f}"
+        )
     print(f"Supervised baseline best val_acc: {supervised_best_val_acc:.4f}")
     # ---------------------------
 
