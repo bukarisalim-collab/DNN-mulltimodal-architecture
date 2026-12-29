@@ -67,12 +67,16 @@ Useful controls:
 - Customize search spaces, e.g. `--embed-dims 64,128,256 --lrs 0.001,0.0003,0.0001`
 - Control printed ranking depth with `--top-k-summary 5`
 
-By default, scripts auto-detect the local dataset by checking candidate directories.
-The dataset must contain:
-- `IMDB_four_genre_larger_plot_description.csv` (Metadata in root)
-- `IMDB four_genre_posters/` (Directory with image posters)
+## Dataset
 
-The fallback search looks primarily in the parent directory (`Semester assignment Deep Neutral networks`).
+The project uses the IMDB four-genre dataset: 1,000 movies, each with a plot description and a poster, split evenly
+over four genres (action, comedy, horror, romance). The task is to predict the genre from the poster and the plot.
+
+The dataset is not included in the repo. Place these next to the scripts, or in the folder above them:
+- `IMDB_four_genre_larger_plot_description.csv` (columns `movie_id`, `description`, `genre`)
+- `IMDB four_genre_posters/` (one poster per movie, named `<movie_id>.jpg`, in one subfolder per genre)
+
+The scripts find the dataset automatically; use `--data-dir` to point to another folder.
 
 ## Extra report questions
 

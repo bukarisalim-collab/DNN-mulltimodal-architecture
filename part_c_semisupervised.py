@@ -66,7 +66,6 @@ def split_labeled_unlabeled(train_ds, labeled_ratio: float, seed: int):
     if n <= 1:
         return Subset(train_ds, list(range(n))), Subset(train_ds, [])
     labeled_n = max(1, int(labeled_ratio * n))
-    labeled_n = min(labeled_n, n - 1)
     idx = torch.randperm(n, generator=torch.Generator().manual_seed(seed)).tolist()
     labeled_idx = idx[:labeled_n]
     unlabeled_idx = idx[labeled_n:]
@@ -143,35 +142,42 @@ def train_semisupervised_epoch(
     total_kept = 0
     total_unlabeled = 0
 
-    unlabeled_iter = iter(unlabeled_loader)
-    for batch_l in labeled_loader:
-        try:
-            batch_u = next(unlabeled_iter)
-        except StopIteration:
-            unlabeled_iter = iter(unlabeled_loader)
-            batch_u = next(unlabeled_iter)
+    has_unlabeled = len(unlabeled_loader) > 0
+    if has_unlabeled:
+        unlabeled_iter = iter(unlabeled_loader)
 
+    for batch_l in labeled_loader:
         images_l = batch_l["images"].to(device)
         texts_l = batch_l["texts"]
         labels_l = batch_l["labels"].to(device)
 
-        images_u = batch_u["images"].to(device)
-        texts_u = batch_u["texts"]
-
         logits_l = clf(img_model(images_l), txt_model(texts_l, device))
         loss_sup = ce(logits_l, labels_l)
 
-        texts_u_w = weak_text_aug(texts_u)
-        logits_u_w = clf(img_model(images_u), txt_model(texts_u_w, device))
-        pseudo, keep = pseudo_label_batch(logits_u_w.detach(), threshold)
+        if has_unlabeled:
+            try:
+                batch_u = next(unlabeled_iter)
+            except StopIteration:
+                unlabeled_iter = iter(unlabeled_loader)
+                batch_u = next(unlabeled_iter)
 
-        texts_u_s = strong_text_aug(texts_u, drop_prob=strong_drop_prob)
-        logits_u_s = clf(img_model(images_u), txt_model(texts_u_s, device))
+            images_u = batch_u["images"].to(device)
+            texts_u = batch_u["texts"]
 
-        if keep.any():
-            loss_unsup = ce(logits_u_s[keep], pseudo[keep])
+            texts_u_w = weak_text_aug(texts_u)
+            logits_u_w = clf(img_model(images_u), txt_model(texts_u_w, device))
+            pseudo, keep = pseudo_label_batch(logits_u_w.detach(), threshold)
+
+            texts_u_s = strong_text_aug(texts_u, drop_prob=strong_drop_prob)
+            logits_u_s = clf(img_model(images_u), txt_model(texts_u_s, device))
+
+            if keep.any():
+                loss_unsup = ce(logits_u_s[keep], pseudo[keep])
+            else:
+                loss_unsup = torch.tensor(0.0, device=device)
         else:
             loss_unsup = torch.tensor(0.0, device=device)
+            keep = torch.empty(0)
 
         loss = loss_sup + consistency_weight * loss_unsup
 
@@ -181,8 +187,9 @@ def train_semisupervised_epoch(
 
         total_loss += loss.item()
         total_steps += 1
-        total_kept += int(keep.sum().item())
-        total_unlabeled += int(keep.numel())
+        if has_unlabeled:
+            total_kept += int(keep.sum().item())
+            total_unlabeled += int(keep.numel())
 
     avg_loss = total_loss / max(total_steps, 1)
     kept_fraction = total_kept / max(total_unlabeled, 1)
@@ -280,7 +287,7 @@ def _train_one_config(args, cfg: PartCRunConfig, run_dir: Path, device: torch.de
     labeled_ds, unlabeled_ds = split_labeled_unlabeled(train_ds, cfg.labeled_ratio, cfg.seed)
 
     labeled_loader = DataLoader(labeled_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn)
-    unlabeled_loader = DataLoader(unlabeled_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn)
+    unlabeled_loader = DataLoader(unlabeled_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collate_fn) if len(unlabeled_ds) > 0 else []
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collate_fn)
 
     img_model = ImageEmbedder(args.embed_dim, backbone=cfg.backbone).to(device)
@@ -432,7 +439,7 @@ def main() -> None:
     parser.add_argument("--max-samples", type=int, default=512)
     parser.add_argument("--embed-dim", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--epochs", type=int, default=1)
+    parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--labeled-ratio", type=float, default=0.2)
     parser.add_argument("--labeled-ratios", type=str, default="0.1,0.2,0.5")
@@ -450,7 +457,10 @@ def main() -> None:
     parser.add_argument("--report-top-k", type=int, default=5)
     args = parser.parse_args()
 
-    run_dir = args.output_dir / datetime.now().strftime("part_c_%Y%m%d_%H%M%S")
+    if "part_c_" in args.output_dir.name:
+        run_dir = args.output_dir
+    else:
+        run_dir = args.output_dir / datetime.now().strftime("part_c_%Y%m%d_%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
     if torch.cuda.is_available():
         gpu_idx = torch.cuda.current_device()

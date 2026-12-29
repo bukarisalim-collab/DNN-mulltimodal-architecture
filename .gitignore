@@ -29,9 +29,7 @@ env/
 .env/
 
 # Datasets and data
-myntradataset/
-images/
-styles.csv
+IMDB four_genre_posters/
 data/
 IMDB Dataset.csv
 aclImdb/
