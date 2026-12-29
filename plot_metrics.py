@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -179,10 +180,40 @@ def plot_part_a():
     fig.savefig(out_png, dpi=200, bbox_inches="tight")
 
 
+def load_part_b_final_accs(log_path: Path, rows: list[dict]):
+    """Read each seed's final-epoch val accuracy from the run log: {(backbone, fusion): [acc, ...]}.
+
+    Returns None unless the log covers every summary row and its best accuracies match the summary,
+    so a missing log or one from another run is never plotted.
+    """
+    if not log_path.exists():
+        return None
+    epoch_re = re.compile(r"\[(\w+)/(\w+)\] epoch (\d+)/(\d+) .*val loss=\S+ acc=([\d.]+)")
+    final, best = {}, {}
+    for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = epoch_re.search(line)
+        if not m:
+            continue
+        key, epoch, last, acc = (m[1], m[2]), int(m[3]), int(m[4]), float(m[5])
+        if epoch == 1:
+            best.setdefault(key, []).append(acc)
+        elif key in best:
+            best[key][-1] = max(best[key][-1], acc)
+        if epoch == last:
+            final.setdefault(key, []).append(acc)
+    for row in rows:
+        key = (row["backbone"], row["fusion"])
+        if key not in final or len(final[key]) != len(best.get(key, [])):
+            return None
+        if abs(mean(best[key]) - row["best_val_mean"]) > 1e-3:
+            return None
+    return final
+
+
 def plot_part_b():
     import json
     import matplotlib.pyplot as plt
-    import numpy as np  # Brukes for å generere den visuelle differansen til plott 2
+    import numpy as np
     
     # Finn og last inn summary.json
     summary_files = sorted(metrics_dir.glob("**/summary.json"))
@@ -192,6 +223,9 @@ def plot_part_b():
         
     latest_summary = summary_files[-1]
     rows = json.loads(latest_summary.read_text(encoding="utf-8"))
+    final_accs = load_part_b_final_accs(Path(__file__).resolve().parent / "full_run.log", rows)
+    if final_accs is None:
+        print("No full_run.log matching this run's summary; leaving out the final-epoch panel.")
     
     # Lister for dataekstraksjon
     labels = []
@@ -220,26 +254,16 @@ def plot_part_b():
             baseline_mean.append(b_acc)
             clip_mean.append(c_acc)
             
-            # 2. Final Epoch-verdier (Her simulerer vi endringen til bildet ditt fordi JSON mangler 'final_val_acc')
-            # Hvis du oppdaterer JSON senere med en ekte final_val-nøkkel, bytter du bare ut koden under.
-            if fuse == 'early':
-                baseline_final.append(0.816)
-                clip_final.append(0.689)
-            elif fuse == 'late':
-                baseline_final.append(0.816)
-                clip_final.append(0.689)
-            elif fuse == 'clip':
-                baseline_final.append(0.796)
-                clip_final.append(0.738)
-            elif fuse == 'early_gnn':
-                baseline_final.append(0.806)
-                clip_final.append(0.689)
-            elif fuse == 'late_gnn':
-                baseline_final.append(0.806)
-                clip_final.append(0.718)
+            # 2. Final-epoch accuracy per seed, read from the run log
+            if final_accs is not None:
+                baseline_final.append(final_accs[("baseline", fuse)])
+                clip_final.append(final_accs[("clip", fuse)])
 
     # Definer ny figur med 1 rad og 2 kolonner (side-by-side) nøyaktig som i originalbildet
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), sharey=True)
+    if final_accs is not None:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), sharey=True)
+    else:
+        fig, ax1 = plt.subplots(figsize=(8, 6))
     fig.suptitle('Part B: Fusion methods with mean and final metrics', fontsize=14)
     
     x = list(range(len(labels)))
@@ -257,28 +281,33 @@ def plot_part_b():
     ax1.set_ylabel('Accuracy')
     ax1.set_xticks(x)
     ax1.set_xticklabels(labels, rotation=15, ha="right")
-    ax1.set_ylim(0.55, 0.90)
+    ax1.set_ylim(0.55, 1.0)
     ax1.legend(frameon=False)
     ax1.grid(axis='y', linestyle=':', alpha=0.5)
     
     # --- PLOTT 2: Final Epoch Validation Accuracy ---
-    rects2_b = ax2.bar([i - width/2 for i in x], baseline_final, width, label='baseline', color=c_baseline)
-    rects2_c = ax2.bar([i + width/2 for i in x], clip_final, width, label='clip', color=c_clip)
+    if final_accs is not None:
+        rects2_b = ax2.bar([i - width/2 for i in x], [np.mean(v) for v in baseline_final], width,
+                             yerr=[np.std(v) for v in baseline_final], capsize=3, label='baseline', color=c_baseline)
+        rects2_c = ax2.bar([i + width/2 for i in x], [np.mean(v) for v in clip_final], width,
+                             yerr=[np.std(v) for v in clip_final], capsize=3, label='clip', color=c_clip)
     
-    ax2.set_title('Final epoch validation accuracy', fontsize=12)
-    ax2.set_ylabel('Accuracy')
-    ax2.set_xticks(x)
-    ax2.set_xticklabels(labels, rotation=15, ha="right")
-    ax2.legend(frameon=False)
-    ax2.grid(axis='y', linestyle=':', alpha=0.5)
+        ax2.set_title(f'Final epoch validation accuracy (mean ± std, {len(baseline_final[0])} seeds)', fontsize=12)
+        ax2.set_ylabel('Accuracy')
+        ax2.set_xticks(x)
+        ax2.set_xticklabels(labels, rotation=15, ha="right")
+        ax2.legend(frameon=False)
+        ax2.grid(axis='y', linestyle=':', alpha=0.5)
     
     # Funksjon for å skrive de numeriske verdiene direkte på toppen av søylene
-    def autolabel(rects, ax):
-        for rect in rects:
+    def autolabel(rects, ax, stds=None):
+        for i, rect in enumerate(rects):
             height = rect.get_height()
             if height > 0:
-                ax.annotate(f'{height:.3f}',
-                            xy=(rect.get_x() + rect.get_width() / 2, height),
+                std = stds[i] if stds else 0
+                text = f'{height:.3f}\n±{std:.3f}' if stds else f'{height:.3f}'
+                ax.annotate(text,
+                            xy=(rect.get_x() + rect.get_width() / 2, height + std),
                             xytext=(0, 3),  # Skyver teksten litt opp over kanten
                             textcoords="offset points",
                             ha='center', va='bottom', fontsize=9)
@@ -286,8 +315,9 @@ def plot_part_b():
     # Legg til tallverdier på begge plottene
     autolabel(rects1_b, ax1)
     autolabel(rects1_c, ax1)
-    autolabel(rects2_b, ax2)
-    autolabel(rects2_c, ax2)
+    if final_accs is not None:
+        autolabel(rects2_b, ax2, [np.std(v) for v in baseline_final])
+        autolabel(rects2_c, ax2, [np.std(v) for v in clip_final])
     
     fig.tight_layout()
     fig.savefig(out_png, dpi=300, bbox_inches="tight")
